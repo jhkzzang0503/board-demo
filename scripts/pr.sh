@@ -2,7 +2,7 @@
 # PR 한 번에 — 혼입 검사 → 보안 검사 → (prod 면) 최신 QAS 포함 · 충돌 모의 머지 확인 → PR 생성 → (qa 면) 머지 결과 빌드 확인 → (dev 에 --merge 면) 머지 → 이슈 댓글.
 # qa · prod PR 은 올리기만 한다 — 머지는 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 (지침 3.10).
 # 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
-# AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다. dev · qa PR 앞에서 git merge-tree 로 충돌을 미리 본다(3.11 · Git 2.38 이상 · 충돌이면 PR 을 만들지 않음).
+# AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다. dev · qa PR 앞에서 git merge-tree 로 충돌을 미리 본다(3.15 · Git 2.38 이상 · 충돌이면 PR 을 만들지 않음). 본문에는 닫는 키워드를 쓰지 않는다.
 #
 #   bash scripts/pr.sh <이슈 브랜치> <이슈 번호> <dev|qa|prod> [옵션]
 #   --merge          PR 을 만든 뒤 머지까지 — dev 만 (qa · prod 는 거부: 릴리스 담당 승인 · 머지)
@@ -19,7 +19,7 @@
 #   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 배포용 전체 빌드는 release.sh 에서만 · build/ 는 건드리지 않음
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
-#   → 충돌이면 지침 3.7 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
+#   → 충돌이면 지침 3.15-5 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
 # qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
 #   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
@@ -99,9 +99,10 @@ if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 �
 REMOVE=0
 if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/*) ;; *) REMOVE=1 ;; esac; fi
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
+# 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
 
-# ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.11) ----
+# ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
 # 이슈 브랜치로 직접 PR 하는 경우만(--temp 는 이미 대상을 머지한 브랜치). git 2.38 이상(merge-tree --write-tree).
 if [ "$TGT" != prod ] && [ -z "$T" ]; then
   gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"; read -r gmaj gmin <<< "$gv"
@@ -116,10 +117,11 @@ if [ "$TGT" != prod ] && [ -z "$T" ]; then
       echo "충돌 사전 확인: origin/$TGT 와 충돌 — 이슈 브랜치 PR 을 만들지 않음" >&2
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
       if git merge-tree --write-tree origin/prod "origin/$SRC" >/dev/null 2>&1; then
-        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음: bash scripts/conflict-merge.sh $N $TGT (임시 브랜치 conflict/$N-$TGT · 지침 3.11)" >&2
+        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음: bash scripts/conflict-merge.sh $N $TGT (임시 브랜치 conflict/$N-$TGT · 지침 3.15)" >&2
       else
-        echo "  origin/prod 와도 충돌 → 이슈 브랜치에 origin/prod 를 머지해 이슈 브랜치에서 풀고 다시 (지침 3.2의 5번 · 3.11)" >&2
+        echo "  origin/prod 와도 충돌 → 이슈 브랜치에 origin/prod 를 머지해 이슈 브랜치에서 풀고 다시 (지침 3.2의 5번 · 3.15)" >&2
       fi
+      echo "  상대 이슈: bash scripts/issues.sh overlap $N" >&2
       exit 1
     fi
     printf '%s\n' "$mt" | head -5 >&2; die "충돌 사전 확인을 실행하지 못했습니다 (git merge-tree · 종료 코드 $mrc)"
@@ -128,7 +130,7 @@ fi
 
 # ---- 3-2. prod PR 사전 확인 (PR 을 만들기 전 · --dry-run 에서도) ----
 # ① 이슈 브랜치가 최신 QAS- 태그에 들어 있어야 한다(검수 없이 prod 로 가는 것 막기 · 핫픽스는 해당 없음)
-# ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않는다 → 지침 3.7 「prod 충돌 처리 순서」
+# ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않는다 → 지침 3.15-5 「prod 충돌 처리 순서」
 # ③ (GitHub 연결 뒤) 함께 열린 다른 prod PR 이 먼저 머지되면 충돌하는지 — 경고만 (#92)
 if [ "$TGT" = prod ]; then
   case "$B" in
@@ -148,7 +150,7 @@ if [ "$TGT" = prod ]; then
     mrc=$?
     if [ "$mrc" = 1 ]; then
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
-      echo "origin/prod 와 충돌 — PR 을 만들지 않고 멈춤. 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR (지침 3.7)" >&2; exit 1
+      echo "origin/prod 와 충돌 — PR 을 만들지 않고 멈춤. 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR (지침 3.15-5)" >&2; exit 1
     fi
     printf '%s\n' "$mt" | head -5 >&2; die "충돌 모의 머지를 실행하지 못했습니다 (git merge-tree · 종료 코드 $mrc)"
   fi
@@ -174,7 +176,7 @@ if [ "$TGT" = prod ]; then
     git cat-file -e "$osha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$on/head" 2>/dev/null
     git_after_conflict origin/prod "$osha" "origin/$SRC"
     case $? in
-      0) echo "⚠ prod 사전 확인: 열린 prod PR #$on ($ohr) 이 먼저 머지되면 이 PR 은 충돌 — 머지 순서는 릴리스 담당이 정하고, 나중 것은 지침 3.7 순서로 다시" ;;
+      0) echo "⚠ prod 사전 확인: 열린 prod PR #$on ($ohr) 이 먼저 머지되면 이 PR 은 충돌 — 머지 순서는 릴리스 담당이 정하고, 나중 것은 지침 3.15-5 순서로 다시" ;;
       2) echo "prod 사전 확인: 열린 prod PR #$on ($ohr) 과의 차례 머지는 판단 못 함 (그 PR 이 prod 와 충돌 · 커밋 없음)" ;;
     esac
   done < <(gh_ pr list --base prod --state open --limit 100 --json number,headRefName,headRefOid,labels              --jq '.[] | select([.labels[].name] | index("시연용") | not) | [(.number|tostring), .headRefName, .headRefOid] | @tsv' 2>/dev/null)
@@ -192,11 +194,34 @@ else
 fi
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
 
+# GitHub 판정 확인 (#286) — 사전 확인(merge-tree)은 깨끗한데 GitHub 가 CONFLICTING 이면 바로 알린다(qa · prod 사이 공통 조상이 여럿일 때 어긋남)
+# qa 는 아래 빌드 확인 단계가 같은 판정을 보므로 건너뜀. 맞으면(MERGEABLE) 출력 없음 · 늦으면 잠깐 기다려 다시 묻고 · 끝내 모르면 「판정 못 함」.
+if [ "$TGT" != qa ]; then
+  mg=""
+  for _ in $(seq 1 "${PR_JUDGE_TRIES:-10}"); do
+    mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable 2>/dev/null)"
+    [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep "${PR_JUDGE_SLEEP:-2}"
+  done
+  case "$mg" in
+    MERGEABLE) ;;
+    CONFLICTING)
+      note "PR #$PRN ($SRC → $TGT) GitHub 판정: 충돌 — 사전 확인과 다름 · PR 은 그대로 둠"
+      echo "GitHub 판정: PR #$PRN 이 $TGT 와 충돌(CONFLICTING) — 사전 확인(git merge-tree)은 충돌 없음이었으나 GitHub 는 충돌로 봄(공통 조상이 여럿일 때 어긋날 수 있음). PR 은 그대로 두고 멈춤" >&2
+      if [ "$TGT" = prod ]; then
+        echo "  다음: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR 다시 (지침 3.15-5)" >&2
+      else
+        echo "  다음: bash scripts/conflict-merge.sh $N $TGT — 임시 브랜치 conflict/$N-$TGT 에서 풀고 다시 (지침 3.15 · 상대 이슈는 issues.sh overlap $N)" >&2
+      fi
+      exit 1 ;;
+    *) echo "GitHub 판정: 못 함(${mg:-응답 없음}) — 사전 확인 결과만 믿음 · PR 화면의 충돌 표시를 직접 확인" >&2 ;;
+  esac
+fi
+
 if [ "$TGT" = qa ]; then
   mg=""
   for _ in $(seq 1 30); do mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"; [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2; done
   if [ "$mg" = CONFLICTING ]; then
-    note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.4)"
+    note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.15)"
     echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
   fi
   echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 바뀐 쪽만 → 고정 검사 폴더"
